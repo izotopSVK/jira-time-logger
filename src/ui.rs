@@ -32,7 +32,13 @@ impl App {
         database: Database,
         jira_client: JiraClient,
     ) -> Result<Self> {
-        let calculator = WorkdayCalculator::new(&database, config.username.clone());
+        // Try to get the display name from Jira for initial load
+        let username = match jira_client.get_current_user_display_name().await {
+            Ok(display_name) => display_name,
+            Err(_) => config.username.clone(), // Fallback to config username if API call fails
+        };
+        
+        let calculator = WorkdayCalculator::new(&database, username);
         let month_summary = calculator.get_month_summary(
             Local::now().year(), 
             Local::now().month()
@@ -286,17 +292,25 @@ impl App {
         
         match result {
             Ok(()) => {
-                // Refresh the workdays after successful sync
-                let calculator = WorkdayCalculator::new(&self.database, self.config.username.clone());
-                match calculator.get_month_summary(
-                    Local::now().year(), 
-                    Local::now().month()
-                ).await {
-                    Ok(summary) => {
-                        self.month_summary = Some(summary);
+                // Get the current user's display name from Jira to match with database
+                match self.jira_client.get_current_user_display_name().await {
+                    Ok(display_name) => {
+                        // Refresh the workdays after successful sync using the display name
+                        let calculator = WorkdayCalculator::new(&self.database, display_name);
+                        match calculator.get_month_summary(
+                            Local::now().year(), 
+                            Local::now().month()
+                        ).await {
+                            Ok(summary) => {
+                                self.month_summary = Some(summary);
+                            }
+                            Err(e) => {
+                                self.error_message = Some(format!("Failed to refresh workdays: {}", e));
+                            }
+                        }
                     }
                     Err(e) => {
-                        self.error_message = Some(format!("Failed to refresh workdays: {}", e));
+                        self.error_message = Some(format!("Failed to get user display name: {}", e));
                     }
                 }
             }
